@@ -1,7 +1,6 @@
 ---
 name: ralph
 description: "Execute the Ralph autonomous agent workflow to complete user stories from prd.json. Use when you want to run the Ralph loop to implement features. Triggers on: run ralph, execute ralph workflow, ralph loop, start ralph."
-disable-model-invocation: true
 ---
 
 # Ralph Agent Workflow

@@ -1,7 +1,6 @@
 ---
 name: coding
 description: Senior software development skill with expertise in Test-Driven Development (TDD) and Clean Code principles. Enforces coding standards and best practices for clean, maintainable code. Use when writing, reviewing, or refactoring code.
-disable-model-invocation: true
 ---
 
 ## Coding Standards
