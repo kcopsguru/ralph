@@ -1,0 +1,37 @@
+# API-key proxy for the Ralph VM, one provider at a time. Start it with vm/proxy.sh, which sets the env vars below.
+# Listens only on the Multipass bridge IP, plain HTTP; the upstream connection uses HTTPS.
+# RALPH_PROVIDER picks the site: anthropic (:4001) or openrouter (:4002).
+{
+	admin off
+}
+
+# Anthropic: replace the dummy x-api-key with the real key
+(anthropic) {
+	http://:4001 {
+		bind {$PROXY_ADDR}
+		reverse_proxy https://api.anthropic.com {
+			header_up Host {upstream_hostport}
+			header_up -Authorization
+			header_up x-api-key {env.RALPH_ANTHROPIC_KEY}
+			flush_interval -1
+		}
+	}
+}
+
+# OpenRouter: replace the dummy Bearer token with the real key
+(openrouter) {
+	http://:4002 {
+		bind {$PROXY_ADDR}
+		# Pi's baseUrl override (.../api/v1) also applies to its anthropic/* OpenRouter models, which use the
+		# Anthropic SDK and append /v1/messages: /api/v1/v1/messages → /api/v1/messages (OpenRouter's real path)
+		uri path_regexp ^/api/v1/v1/ /api/v1/
+		reverse_proxy https://openrouter.ai {
+			header_up Host {upstream_hostport}
+			header_up -x-api-key
+			header_up Authorization "Bearer {env.RALPH_OPENROUTER_KEY}"
+			flush_interval -1
+		}
+	}
+}
+
+import {$RALPH_PROVIDER}

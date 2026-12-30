@@ -1,0 +1,190 @@
+# Ralph in a VM
+
+Run Ralph with Claude Code or Pi inside a Multipass VM on a Mac (Apple Silicon). API keys never enter the VM: a
+proxy on the Mac adds the real key to each request, and the VM only holds the dummy key `via-proxy`.
+
+## Files
+
+| File                       | Purpose                                                                          |
+| -------------------------- | -------------------------------------------------------------------------------- |
+| `vm/create-vm.sh`          | Create a VM, add its SSH alias, copy the agent config files                      |
+| `vm/remove-vm.sh`          | Delete a VM with its snapshots, SSH alias and known host key (keeps the SSH key) |
+| `vm/ralph-cloud-init.yaml` | VM baseline: Node, Claude Code, Pi, agent-browser + Chrome, Nix + devenv, Docker + k3d |
+| `vm/sync-config.sh`        | Copy `vm/home/` into a VM                                                        |
+| `vm/home/`                 | Agent config files for the VM, at their paths under `~`                          |
+| `vm/proxy.sh`              | Run the API-key proxy (Caddy) for one provider                                   |
+| `vm/Caddyfile`             | Proxy config used by `vm/proxy.sh`                                               |
+| `vm/doctor.sh`             | Check a VM (read-only); optionally test the agents through the proxy             |
+| `.env.sample`              | Template for a project's `.ralph/.env`                                           |
+| `models.env`               | Model aliases (`opus`, `sonnet`, `haiku`, …) for each provider                   |
+
+Every script prints its options when run without arguments or with `-h`.
+
+## Requirements
+
+```bash
+brew install multipass caddy jq
+```
+
+On a non-admin macOS account, allow Multipass once:
+
+```bash
+su <admin-user> -c 'sudo multipass set local.passphrase'   # as the admin
+multipass authenticate                                      # as yourself, without sudo
+```
+
+## 1. Create a VM
+
+```bash
+vm/create-vm.sh --name ralph
+```
+
+| Option            | Default                                                                   |
+| ----------------- | ------------------------------------------------------------------------- |
+| `--name <name>`   | required; also the SSH alias (`ssh <name>`)                               |
+| `--image <image>` | `26.04`                                                                   |
+| `--key <path>`    | private key (`<path>.pub` must exist); default: a new `~/.ssh/multipass_<random>` |
+| `--cpus <n>`      | `4`                                                                       |
+| `--memory <size>` | `16G`                                                                     |
+| `--disk <size>`   | `80G` (can only grow later)                                               |
+
+The script waits for the setup to finish (10–20 minutes). To watch its progress (optional), in another terminal:
+`multipass exec <name> -- tail -f /var/log/cloud-init-output.log`.
+
+Save a clean snapshot:
+
+```bash
+multipass stop ralph && multipass snapshot ralph --name baseline && multipass start ralph
+```
+
+## 2. Start the proxy
+
+Run it in its own terminal and keep it open; Ctrl-C cuts the VMs off. One provider at a time, shared by all VMs on
+the Mac.
+
+```bash
+read -rs RALPH_OPENROUTER_KEY && export RALPH_OPENROUTER_KEY   # paste the key (not echoed)
+vm/proxy.sh openrouter                                         # port 4002
+```
+
+```bash
+read -rs RALPH_ANTHROPIC_KEY && export RALPH_ANTHROPIC_KEY
+vm/proxy.sh anthropic                                          # port 4001
+```
+
+Or load the key from the macOS Keychain:
+
+```bash
+security add-generic-password -s ralph-openrouter -a "$USER" -w      # once; prompts for the key
+export RALPH_OPENROUTER_KEY="$(security find-generic-password -s ralph-openrouter -w)"
+```
+
+Never put keys in `.env` or other files. Start a VM first: the proxy listens on the Mac's Multipass network address,
+which exists only while a VM runs (`vm/proxy.sh` stops with "No running VM" otherwise).
+
+## 3. Check the VM
+
+```bash
+vm/doctor.sh --vm ralph                          # baseline, config files, tools, browser, proxy
+vm/doctor.sh --vm ralph --provider openrouter    # also send a test prompt through Claude Code and Pi
+```
+
+The test prompt uses `sonnet`; change it with `--model <alias or id>` (see Choosing the model).
+The doctor changes nothing; it prints the command that fixes a failed check.
+
+## Agent config files
+
+`vm/home/` holds the VM's `~/.claude/settings.json`, `~/.pi/agent/settings.json` and `~/.pi/agent/models.json`.
+`vm/create-vm.sh` copies them. After editing them, copy them again:
+
+```bash
+vm/sync-config.sh --vm ralph
+```
+
+- The copy replaces the VM's files: edit them here, not in the VM.
+- `__PROXY__` becomes the proxy address.
+- To add a file, put it in `vm/home/` at its path under `~`.
+- No secrets or provider settings. The script refuses `ANTHROPIC_*`, `apiKeyHelper`, API keys, and any `apiKey`
+  other than `via-proxy`.
+
+## Project settings
+
+Copy the template into the project and keep the lines you need. Settings only, never secrets.
+
+```bash
+cp ~/src/agent/ralph/.env.sample <project>/.ralph/.env
+```
+
+| Setting                        | Values                                                      |
+| ------------------------------ | ----------------------------------------------------------- |
+| `RALPH_TOOL`                   | `claude` or `pi`                                            |
+| `RALPH_PROVIDER`               | `anthropic` or `openrouter` (start the proxy for the same)  |
+| `RALPH_CODE_MODEL`             | model for the coding loop (see below)                       |
+| `RALPH_MODEL_<PROVIDER>_<ALIAS>` | override or add a model alias from `models.env`           |
+| `RALPH_SHELL`                  | command to run the loop in, e.g. `"devenv shell --"`        |
+| `CLAUDE_ARGS`, `PI_ARGS`       | extra arguments for every `claude` / `pi` call              |
+
+Priority: command-line options > shell variables > `.ralph/.env` > defaults.
+
+## Choosing the model
+
+Set the project default in `.ralph/.env`:
+
+```bash
+RALPH_CODE_MODEL=sonnet
+```
+
+Override it for one run with `--model`:
+
+```bash
+./ralph.sh --tool pi --provider openrouter --model opus
+```
+
+Aliases are defined in `models.env` in the ralph repo, one line per provider and alias:
+
+```bash
+RALPH_MODEL_ANTHROPIC_SONNET=claude-sonnet-5-5
+RALPH_MODEL_OPENROUTER_SONNET=anthropic/claude-sonnet-5.5
+RALPH_MODEL_OPENROUTER_KIMI=moonshotai/kimi-k2      # adds --model kimi
+```
+
+- `ralph.sh` and `vm/doctor.sh` read it; edit it when new models come out.
+- A project's `.ralph/.env` can override single entries.
+- A name without an entry is used as the model ID. List Pi's IDs: `ssh ralph 'pi --list-models openrouter'`.
+- Pi needs a model; Claude Code falls back to its own default.
+- With OpenRouter, the `opus`/`sonnet`/`haiku` entries also set Claude Code's own aliases.
+
+## Running Ralph in the VM
+
+_To do: `ralph-vm.sh` (start, attach, status, sync, stop; `--vm <name>`)._
+
+## Managing VMs
+
+```bash
+multipass list                                        # VMs and their state
+multipass stop ralph && multipass start ralph
+multipass set local.ralph.memory=24G                  # also cpus, disk; VM stopped
+multipass restore --destructive ralph.baseline        # back to the snapshot; VM stopped
+```
+
+## Removing a VM
+
+```bash
+vm/remove-vm.sh --name ralph          # lists what it removes, then asks
+vm/remove-vm.sh --name ralph --yes    # no question
+```
+
+- Deletes the VM and its snapshots, its `Host ralph` entry in `~/.ssh/config` (backup: `~/.ssh/config.bak`) and
+  its known host key.
+- Keeps the SSH key file: other VMs may use it. Reuse it with `vm/create-vm.sh --name <name> --key <path>`.
+- Cleans up whatever is left if the VM or the `Host` entry is already gone.
+
+## Troubleshooting
+
+| Symptom                                                    | Fix                                                                 |
+| ---------------------------------------------------------- | ------------------------------------------------------------------- |
+| `multipass socket access denied`                           | See Requirements                                                    |
+| `Cryptographic functions must be set…` from `multipass info` | Wait: the VM is still booting                                     |
+| `docker` needs sudo right after setup                      | `ssh -O exit ralph`, then reconnect                                 |
+| OpenRouter `401 Missing Authentication header`             | The proxy terminal has no key set; restart `vm/proxy.sh` with it    |
+| Doctor: config file `missing` or `differs`                 | `vm/sync-config.sh --vm ralph`                                      |

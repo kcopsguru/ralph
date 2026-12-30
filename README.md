@@ -16,16 +16,17 @@ Based on [Geoffrey Huntley's Ralph pattern](https://ghuntley.com/ralph/).
 
 ## Setup
 
-### Option 1: Copy to your project
+### Option 1: Clone and run from any project
 
-Copy the ralph files into your project:
+Clone the repo once and put it on your `PATH` (or symlink `ralph.sh` into a folder on your `PATH`):
 
 ```bash
-# From your project root
-mkdir -p scripts/ralph
-cp /path/to/ralph/ralph.sh scripts/ralph/
-chmod +x scripts/ralph/ralph.sh
+git clone git@github.com:kcopsguru/ralph.git ~/src/agent/ralph
+echo 'export PATH="$HOME/src/agent/ralph:$PATH"' >> ~/.zshrc
 ```
+
+Run `ralph.sh` from your project root (or `~/src/agent/ralph/ralph.sh` without the `PATH` entry). It reads
+`models.env` from the ralph repo and `.ralph/` from the current folder. Nothing is copied into your project.
 
 The script uses the `/ralph` skill by default - no prompt file needed.
 
@@ -92,7 +93,7 @@ This runs one iteration of the Ralph loop within your current AI chat session. R
 **Option B: Using ralph.sh (automated loop)**
 
 ```bash
-./scripts/ralph/ralph.sh [OPTIONS]
+ralph.sh [OPTIONS]
 ```
 
 **CLI Flags:**
@@ -101,27 +102,36 @@ This runs one iteration of the Ralph loop within your current AI chat session. R
 |------|-------------|---------|
 | `--prompt <file>` | Path to prompt file (optional) | Uses `/ralph` skill |
 | `--max-iterations <n>` | Maximum iterations to run | `10` |
-| `--tool <tool>` | CLI tool to use: `amp` or `cursor` | `amp` |
+| `--tool <tool>` | CLI tool to use: `amp`, `cursor`, `claude` (Claude Code) or `pi` | `amp`, or `RALPH_TOOL` |
+| `--provider <provider>` | `anthropic` or `openrouter`, for `claude`/`pi` through the VM proxy | `anthropic`, or `RALPH_PROVIDER` |
+| `--model <id>` | Coding-loop model for `claude`/`pi`: an alias from `models.env` (`opus`, `sonnet`, `haiku`) or a provider model ID | `RALPH_CODE_MODEL`, else the tool's default |
 | `-h`, `--help` | Show help message | - |
 
 **Examples:**
 
 ```bash
 # Run with defaults (amp tool, default prompt, 10 iterations)
-./scripts/ralph/ralph.sh
+ralph.sh
 
 # Use Cursor CLI instead of amp
-./scripts/ralph/ralph.sh --tool cursor
+ralph.sh --tool cursor
+
+# Use Claude Code (headless), or Pi with a model
+ralph.sh --tool claude
+ralph.sh --tool pi --model sonnet
 
 # Run with custom iteration limit
-./scripts/ralph/ralph.sh --max-iterations 5
+ralph.sh --max-iterations 5
 
 # Use a custom prompt file (optional, overrides /ralph skill)
-./scripts/ralph/ralph.sh --prompt custom-prompt.md
+ralph.sh --prompt custom-prompt.md
 
 # Combine flags (order doesn't matter)
-./scripts/ralph/ralph.sh --tool cursor --prompt /path/to/prompt.md --max-iterations 20
+ralph.sh --tool cursor --prompt /path/to/prompt.md --max-iterations 20
 ```
+
+Per-project defaults for these flags can go in `.ralph/.env` (settings only, never secrets); start from
+`.env.sample` in this repo.
 
 Ralph will:
 1. Create a feature branch (from PRD `branchName`)
@@ -155,6 +165,9 @@ If issues are found, run Ralph again to fix them, then review again. Repeat unti
 | File | Purpose |
 |------|---------|
 | `ralph.sh` | The bash loop that spawns fresh Amp instances |
+| `models.env` | Model aliases for `--model` (`opus`, `sonnet`, `haiku` → each provider's model ID) |
+| `.env.sample` | Template for a project's `.ralph/.env` settings |
+| `vm/` | Running Ralph in a Multipass VM (see `vm/README.md`) |
 | `prompt.md` | Legacy prompt file (optional, script uses `/ralph` skill by default) |
 | `.ralph/prd.json` | User stories with `passes` status (the task list) |
 | `.ralph/progress.txt` | Append-only learnings for future iterations |
@@ -250,14 +263,14 @@ By default, `ralph.sh` uses the `/ralph` skill. To customize Ralph's behavior:
 
 **Option 1: Copy and modify the skill** (recommended for project-specific changes)
 ```bash
-cp skills/ralph/SKILL.md custom-prompt.md
+cp ~/src/agent/ralph/skills/ralph/SKILL.md custom-prompt.md
 # Edit custom-prompt.md with your changes
-./ralph.sh --prompt custom-prompt.md
+ralph.sh --prompt custom-prompt.md
 ```
 
 **Option 2: Use the legacy prompt.md**
 ```bash
-./ralph.sh --prompt prompt.md
+ralph.sh --prompt ~/src/agent/ralph/prompt.md
 ```
 
 Customization ideas:
