@@ -1,0 +1,14 @@
+# Build output
+bin/
+
+# Devenv
+.devenv*
+devenv.local.nix
+devenv.local.yaml
+.direnv
+
+# Ralph working files
+.ralph/*
+
+# OS files
+.DS_Store

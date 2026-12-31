@@ -1,0 +1,90 @@
+#cloud-config
+# Ralph VM baseline: Claude Code, Pi, headless browser, Nix + devenv, Docker + k3d. No project code, no secrets.
+# Agent config files (vm/home/) are not part of it: vm/sync-config.sh copies them.
+#
+# Launch with vm/create-vm.sh, or by hand (replace the key placeholder, allow time for the installs):
+#   sed "s|__SSH_PUBKEY__|$(cat ~/.ssh/multipass.pub)|" vm/ralph-cloud-init.yaml > "$TMPDIR/ralph-cloud-init.yaml"
+#   multipass launch 26.04 --name ralph --cpus 4 --memory 16G --disk 80G --timeout 1800 \
+#     --cloud-init "$TMPDIR/ralph-cloud-init.yaml"
+# Progress and errors:
+#   ssh ralph 'cloud-init status --wait; tail -n 50 /var/log/cloud-init-output.log'
+
+ssh_authorized_keys:
+  - __SSH_PUBKEY__
+
+package_update: true
+packages:
+  - git
+  - tmux
+  - rsync
+  - jq
+  - ripgrep
+  - curl
+  - ca-certificates
+  - unzip
+  - build-essential
+
+write_files:
+  # k3d with many pods exhausts the default inotify limits ("too many open files")
+  - path: /etc/sysctl.d/90-ralph-inotify.conf
+    content: |
+      fs.inotify.max_user_instances = 1024
+      fs.inotify.max_user_watches = 524288
+
+  # Ubuntu 23.10+ blocks unprivileged user namespaces via AppArmor; Chrome's sandbox needs them for the Chrome that
+  # agent-browser downloads (and any Chromium a project's tests launch). Acceptable in this throwaway, isolated VM.
+  - path: /etc/sysctl.d/91-ralph-userns.conf
+    content: |
+      kernel.apparmor_restrict_unprivileged_userns = 0
+
+  # System setup, run as root by runcmd. Stops at the first failure so cloud-init reports status: error.
+  - path: /usr/local/bin/ralph-root-setup
+    permissions: '0755'
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+
+      sysctl --system >/dev/null                          # apply the sysctl files now
+
+      # 8G swapfile: a memory spike slows things down instead of the OOM killer taking a JVM pod
+      if [ ! -f /swapfile ]; then
+        fallocate -l 8G /swapfile && chmod 600 /swapfile && mkswap /swapfile
+        echo '/swapfile none swap sw 0 0' >> /etc/fstab
+      fi
+      swapon --show | grep -q /swapfile || swapon /swapfile
+
+      # Node 26 LTS + agent CLIs
+      curl -fsSL https://deb.nodesource.com/setup_26.x -o /tmp/nodesource-setup.sh
+      bash /tmp/nodesource-setup.sh
+      apt-get install -y nodejs
+      npm install -g @anthropic-ai/claude-code agent-browser
+      npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+
+      # Determinate Nix (multi-user, flakes on) + devenv. trusted-users lets devenv use its binary cache.
+      curl -fsSL https://install.determinate.systems/nix -o /tmp/nix-installer.sh
+      sh /tmp/nix-installer.sh install linux --no-confirm --extra-conf 'trusted-users = root ubuntu'
+      /nix/var/nix/profiles/default/bin/nix profile add --profile /nix/var/nix/profiles/default nixpkgs#devenv
+
+      # Docker + k3d (delete this block if no project uses containers or k3d)
+      curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
+      sh /tmp/get-docker.sh
+      usermod -aG docker ubuntu
+      curl -fsSL https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh -o /tmp/k3d-install.sh
+      bash /tmp/k3d-install.sh
+
+  # Per-user setup, run as ubuntu by runcmd after the system setup (login shell: Nix is on PATH)
+  - path: /usr/local/bin/ralph-user-setup
+    permissions: '0755'
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+      git config --global init.defaultBranch main        # no identity: ralph-vm.sh passes yours per run
+      mkdir -p ~/work ~/.config/git
+      grep -qxF '.ralph/' ~/.config/git/ignore 2>/dev/null || echo '.ralph/' >> ~/.config/git/ignore
+      agent-browser install --with-deps                   # Chrome for Testing + system libraries (uses sudo)
+
+runcmd:
+  # One line, so a failure in either script fails runcmd
+  - /usr/local/bin/ralph-root-setup && sudo -iu ubuntu /usr/local/bin/ralph-user-setup
+
+final_message: "Ralph baseline ready after $UPTIME seconds"

@@ -1,0 +1,97 @@
+# Help: stdout, exit 0
+exec ralph
+stdout '^Usage:'
+stdout '^  task +Create, run and finish tasks'
+stdout '^  vm +Create, check and remove the Multipass VMs'
+! stderr .
+
+exec ralph -h
+stdout '^Usage:'
+! stderr .
+
+exec ralph task
+stdout '^  ralph task \[command\]'
+stdout '^  init +Create a task'
+! stderr .
+
+exec ralph vm --help
+stdout '^  ralph vm \[command\]'
+stdout '^  proxy +Run the API-key proxy'
+
+exec ralph task init -h
+stdout '--branch name'
+stdout '--plan file'
+
+# Unknown command: stderr, exit 1
+! exec ralph frob
+! stdout .
+stderr '^Error: unknown command "frob" for "ralph"'
+stderr '^Run ''ralph --help'' for usage.$'
+
+! exec ralph task frob
+! stdout .
+stderr '^Error: unknown command "frob" for "ralph task"'
+stderr '^Run ''ralph task --help'' for usage.$'
+
+# Unknown option
+! exec ralph task merge --forse
+! stdout .
+stderr '^Error: unknown flag: --forse'
+stderr '^Run ''ralph task merge --help'' for usage.$'
+
+# Option without its value
+! exec ralph task init --plan docs/prd-demo.md --branch
+stderr '^Error: flag needs an argument'
+stderr '^Run ''ralph task init --help'' for usage.$'
+
+# Required option missing
+! exec ralph vm doctor
+stderr '^Error: required flag'
+
+# Commands not ported yet
+! exec ralph task init --branch ralph/demo --plan docs/prd-demo.md
+! stdout .
+cmp stderr not-implemented
+
+! exec ralph vm proxy openrouter
+cmp stderr not-implemented
+
+# RALPH_HOME default: the folder above the binary's folder
+env RALPH_HOME=
+install-ralph repo/bin
+! exec repo/bin/ralph task status
+cmp stderr not-implemented
+
+# Through a symlink in another folder: the binary's real folder counts
+mkdir link
+symlink link/ralph -> $WORK/repo/bin/ralph
+! exec link/ralph task status
+cmp stderr not-implemented
+
+# Not a ralph repo
+install-ralph empty/bin
+! exec empty/bin/ralph task status
+stderr '^Error: RALPH_HOME .*/empty is not a ralph repo \(no models.env / skills/\)$'
+! stderr 'Run '
+
+# Help needs no RALPH_HOME
+exec empty/bin/ralph -h
+stdout '^Usage:'
+
+# RALPH_HOME override
+env RALPH_HOME=$WORK/repo
+! exec empty/bin/ralph task status
+cmp stderr not-implemented
+
+env RALPH_HOME=$WORK/empty
+! exec repo/bin/ralph task status
+stderr '^Error: RALPH_HOME '$WORK'/empty is not a ralph repo \(no models.env / skills/\)$'
+
+-- not-implemented --
+Error: not implemented yet
+-- repo/models.env --
+RALPH_MODEL_ANTHROPIC_SONNET=claude-sonnet-5-5
+-- repo/skills/ralph/SKILL.md --
+# ralph
+-- empty/README.md --
+not a ralph repo
