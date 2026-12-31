@@ -1,19 +1,38 @@
 #!/usr/bin/env bash
-# Run the API-key proxy for the Ralph VM in the foreground, for one provider (Ctrl-C stops it, cutting the VM off).
-# Usage: vm/proxy.sh [anthropic|openrouter]     (default: $RALPH_PROVIDER, else anthropic)
-# Env: RALPH_ANTHROPIC_KEY or RALPH_OPENROUTER_KEY (the real key for that provider)
+# Run the API-key proxy for the Ralph VMs in the foreground (Ctrl-C stops it, cutting the VMs off).
+# Serves every provider whose key is set: anthropic on :4001, openrouter on :4002. A provider argument serves only
+# that one (the other key is not passed to the proxy).
+# Usage: vm/proxy.sh [anthropic|openrouter]
+# Env: RALPH_ANTHROPIC_KEY, RALPH_OPENROUTER_KEY (the real keys)
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export RALPH_PROVIDER="${1:-${RALPH_PROVIDER:-anthropic}}"
 die() { echo "Error: $*" >&2; exit 1; }
 
-case "$RALPH_PROVIDER" in
-  anthropic)  KEY_VAR=RALPH_ANTHROPIC_KEY;  OTHER_KEY=RALPH_OPENROUTER_KEY; PORT=4001; UPSTREAM=api.anthropic.com ;;
-  openrouter) KEY_VAR=RALPH_OPENROUTER_KEY; OTHER_KEY=RALPH_ANTHROPIC_KEY;  PORT=4002; UPSTREAM=openrouter.ai ;;
-  *) die "Unknown provider: $RALPH_PROVIDER (anthropic or openrouter)" ;;
+case "${1:-}" in
+  "")         ONLY="" ;;
+  anthropic)  ONLY=anthropic ;;
+  openrouter) ONLY=openrouter ;;
+  -h|--help)  sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) die "Unknown provider: $1 (anthropic or openrouter)" ;;
 esac
 
 command -v caddy >/dev/null || die "Missing command: caddy (brew install caddy)"
+
+# The providers to serve: those whose key is set (only $ONLY when given). The Caddyfile imports one site per
+# RALPH_SERVE_<PROVIDER>=<provider>; the keys of providers not served don't reach Caddy.
+SERVED=""
+for p in anthropic openrouter; do
+  key_var="RALPH_$(echo "$p" | tr 'a-z' 'A-Z')_KEY"
+  serve_var="RALPH_SERVE_$(echo "$p" | tr 'a-z' 'A-Z')"
+  if [ -n "${!key_var:-}" ] && { [ -z "$ONLY" ] || [ "$ONLY" = "$p" ]; }; then
+    export "${key_var?}" "$serve_var=$p"
+    SERVED="$SERVED $p"
+  else
+    [ -z "$ONLY" ] || [ "$ONLY" != "$p" ] || die "$key_var is not set (read -rs $key_var && export $key_var)"
+    unset "$key_var" "$serve_var"
+  fi
+done
+[ -n "$SERVED" ] || die "No key set: read -rs RALPH_ANTHROPIC_KEY && export RALPH_ANTHROPIC_KEY (or RALPH_OPENROUTER_KEY)"
 
 # The Mac's address on the Multipass network: the host interface in the same /24 as a running VM. Every VM on this
 # Mac shares that network, and the address only exists while a VM runs.
@@ -26,10 +45,12 @@ detect_host_ip() {
 }
 export PROXY_ADDR="$(detect_host_ip)"             # read by the Caddyfile
 [ -n "$PROXY_ADDR" ] || die "No running VM; start one first"
-[ -n "${!KEY_VAR:-}" ] \
-  || die "$KEY_VAR is not set (read -rs $KEY_VAR && export $KEY_VAR)"
-export "${KEY_VAR?}"
-unset "$OTHER_KEY"                                  # only the chosen provider's key reaches Caddy
 
-echo "Proxy $PROXY_ADDR:$PORT → $UPSTREAM. Ctrl-C to stop."
+for p in $SERVED; do
+  case $p in
+    anthropic)  echo "Proxy $PROXY_ADDR:4001 → api.anthropic.com" ;;
+    openrouter) echo "Proxy $PROXY_ADDR:4002 → openrouter.ai" ;;
+  esac
+done
+echo "Ctrl-C to stop."
 exec caddy run --config "$SCRIPT_DIR/Caddyfile" --adapter caddyfile

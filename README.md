@@ -136,7 +136,7 @@ ralph.sh loop [OPTIONS]
 | `--prompt <file>` | Path to prompt file (optional) | Uses `/ralph` skill |
 | `--max-iterations <n>` | Maximum iterations to run | `10` |
 | `--tool <tool>` | `claude` (Claude Code) or `pi` | `pi`, or `RALPH_TOOL` |
-| `--provider <provider>` | `anthropic` or `openrouter`, for the VM proxy | `anthropic`, or `RALPH_PROVIDER` |
+| `--provider <provider>` | `anthropic` or `openrouter`, for the VM proxy; required for `ralph-vm.sh loop`, no effect on the host | `anthropic` |
 | `--model <id>` | Coding-loop model: an alias from `models.env` (`opus`, `sonnet`, `haiku`) or a provider model ID | `RALPH_CODE_MODEL`, else the tool's default |
 
 **Examples:**

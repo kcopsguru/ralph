@@ -12,7 +12,7 @@ proxy on the Mac adds the real key to each request, and the VM only holds the du
 | `vm/ralph-cloud-init.yaml` | VM baseline: Node, Claude Code, Pi, agent-browser + Chrome, Nix + devenv, Docker + k3d |
 | `vm/sync-config.sh`        | Copy `vm/home/` into a VM                                                        |
 | `vm/home/`                 | Agent config files for the VM, at their paths under `~`                          |
-| `vm/proxy.sh`              | Run the API-key proxy (Caddy) for one provider                                   |
+| `vm/proxy.sh`              | Run the API-key proxy (Caddy) for each provider whose key is set                 |
 | `vm/Caddyfile`             | Proxy config used by `vm/proxy.sh`                                               |
 | `vm/doctor.sh`             | Check a VM (read-only); optionally test the agents through the proxy             |
 | `vm/ralph-vm.sh`           | Ralph's `init`, `loop`, `merge`, `drop` with the loop in a VM; `status`, `attach`, `sync`, `stop` |
@@ -60,18 +60,17 @@ multipass stop ralph && multipass snapshot ralph --name baseline && multipass st
 
 ## 2. Start the proxy
 
-Run it in its own terminal and keep it open; Ctrl-C cuts the VMs off. One provider at a time, shared by all VMs on
-the Mac.
+Run it in its own terminal and keep it open; Ctrl-C cuts the VMs off. It serves every provider whose key is set in
+that terminal, for all VMs on the Mac; each loop picks one with `ralph-vm.sh loop --provider`.
 
 ```bash
-read -rs RALPH_OPENROUTER_KEY && export RALPH_OPENROUTER_KEY   # paste the key (not echoed)
-vm/proxy.sh openrouter                                         # port 4002
+read -rs RALPH_ANTHROPIC_KEY && export RALPH_ANTHROPIC_KEY     # paste the key (not echoed)
+read -rs RALPH_OPENROUTER_KEY && export RALPH_OPENROUTER_KEY   # either key, or both
+vm/proxy.sh                                                    # anthropic on :4001, openrouter on :4002
 ```
 
-```bash
-read -rs RALPH_ANTHROPIC_KEY && export RALPH_ANTHROPIC_KEY
-vm/proxy.sh anthropic                                          # port 4001
-```
+`vm/proxy.sh anthropic` or `vm/proxy.sh openrouter` serves only that provider; the other key is not passed to the
+proxy.
 
 Or load the key from the macOS Keychain:
 
@@ -119,7 +118,6 @@ cp ~/src/agent/ralph/.env.sample <project>/.ralph/.env      # the main clone; ap
 | Setting                        | Values                                                      |
 | ------------------------------ | ----------------------------------------------------------- |
 | `RALPH_TOOL`                   | `claude` or `pi`                                            |
-| `RALPH_PROVIDER`               | `anthropic` or `openrouter` (start the proxy for the same)  |
 | `RALPH_CODE_MODEL`             | model for the coding loop (see below)                       |
 | `RALPH_MODEL_<PROVIDER>_<ALIAS>` | override or add a model alias from `models.env`           |
 | `RALPH_SHELL`                  | command to run the loop in, e.g. `"devenv shell --"`        |
@@ -163,7 +161,7 @@ RALPH_MODEL_OPENROUTER_KIMI=moonshotai/kimi-k2      # adds --model kimi
 ```bash
 ralph-vm.sh init --branch ralph/demo --plan docs/prd-demo.md     # main clone → creates ../<repo>-ralph-demo
 cd ../<repo>-ralph-demo                                          # prd-json skill fills in the stories
-ralph-vm.sh loop --vm ralph --tool claude --model sonnet         # the proxy must run for --provider
+ralph-vm.sh loop --vm ralph --provider anthropic --tool claude --model sonnet
 ralph-vm.sh status                                               # loop running?, stories, end of ralph.log
 ralph-vm.sh attach                                               # watch it; detach with Ctrl-b d
 ralph-vm.sh sync                                                 # commits and .ralph/ back into the worktree
@@ -178,9 +176,9 @@ Run every command but `init` in the feature's worktree on the host.
 
 1. The same checks as `ralph.sh loop` (worktree, `prd.json`, plan, no uncommitted changes, stories left).
 2. The VM: `--vm`, else the feature's VM in `.ralph/vm`, else `ralph`. A feature always runs in the same VM
-   (`--vm` with another VM stops). The VM must run, the proxy for `--provider` must be reachable, the main clone must
-   have `user.name` / `user.email`, and the VM must have no results you haven't pulled (`.ralph/` changed in the VM
-   since the last hand-over or `sync`).
+   (`--vm` with another VM stops). `--provider` is required, and the proxy must serve it. The VM must run, the
+   main clone must have `user.name` / `user.email`, and the VM must have no results you haven't pulled (`.ralph/`
+   changed in the VM since the last hand-over or `sync`).
 3. Pushes the branch to `incoming/<branch>` in the relay repo `~/work/<repo>.git` (git remote `ralph-vm-<vm>` in
    the main clone), then creates the VM's worktree `~/work/<repo>-<slug>` or fast-forwards it.
 4. Copies `.ralph/` (without `.env`), the ralph repo and the skills for `--tool` into the VM; runs

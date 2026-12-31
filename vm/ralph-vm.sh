@@ -38,8 +38,7 @@ Commands:
           --prompt <file>         Prompt file (default: the /ralph skill)
           --max-iterations <n>    Maximum number of iterations (default: 10)
           --tool <tool>           claude or pi (default: pi, or \$RALPH_TOOL)
-          --provider <provider>   anthropic or openrouter (default: anthropic, or \$RALPH_PROVIDER);
-                                  vm/proxy.sh must run for it
+          --provider <provider>   anthropic or openrouter (required); vm/proxy.sh must serve it
           --model <id>            Coding-loop model: an alias from models.env or a provider model ID
                                   (default: \$RALPH_CODE_MODEL; required for pi)
   status   Run in the feature worktree. Whether the loop runs, the stories, the end of ralph.log (from the VM)
@@ -64,7 +63,7 @@ Its entries are passed to the loop in the VM as environment variables. No secret
 Workflow:
   ralph-vm.sh init --branch ralph/demo --plan docs/prd-demo.md  # in the main clone
   cd ../<repo>-ralph-demo                                       # then the prd-json skill fills in the stories
-  ralph-vm.sh loop --tool claude --model sonnet
+  ralph-vm.sh loop --provider anthropic --tool claude --model sonnet
   ralph-vm.sh status | attach | sync | stop
   git push -u origin ralph/demo && gh pr create --fill
   ralph-vm.sh merge                                             # after the PR is merged
@@ -262,7 +261,7 @@ cmd_init() {
 # ── loop ─────────────────────────────────────────────────────────────────────────
 cmd_loop() {
   local vm_opt="" max_iterations="" prompt_file="" tool="${RALPH_TOOL:-pi}"
-  local provider="${RALPH_PROVIDER:-anthropic}" model="${RALPH_CODE_MODEL:-}"
+  local provider="" model="${RALPH_CODE_MODEL:-}"
   while [[ $# -gt 0 ]]; do
     case $1 in
       --vm)             need_value "$@"; vm_opt="$2"; shift 2 ;;
@@ -277,6 +276,7 @@ cmd_loop() {
   [ -z "$max_iterations" ] || [[ "$max_iterations" =~ ^[1-9][0-9]*$ ]] \
     || die "--max-iterations must be a positive integer, got: $max_iterations"
   [[ "$tool" =~ ^(claude|pi)$ ]] || die "--tool must be claude or pi"
+  [ -n "$provider" ] || die "--provider is required: anthropic or openrouter"
   [[ "$provider" =~ ^(anthropic|openrouter)$ ]] || die "--provider must be anthropic or openrouter, got: $provider"
   [ "$tool" != pi ] || [ -n "$model" ] \
     || die "Pi needs a model: --model <id|sonnet|opus|haiku> or RALPH_CODE_MODEL (list them: pi --list-models $provider)"
@@ -313,12 +313,13 @@ cmd_loop() {
   vm_check
   command -v rsync >/dev/null || die "Missing command: rsync"
 
-  local gw port
+  local gw
   gw="$(vm "ip -4 route show default | awk '{print \$3; exit}'" 2>/dev/null)" || true
   [ -n "$gw" ] || die "No default gateway in $VM"
-  if [ "$provider" = anthropic ]; then port=4001; else port=4002; fi
+  local port key_var
+  if [ "$provider" = anthropic ]; then port=4001; key_var=RALPH_ANTHROPIC_KEY; else port=4002; key_var=RALPH_OPENROUTER_KEY; fi
   vm "curl -s -o /dev/null -m 3 http://$gw:$port/" 2>/dev/null \
-    || die "API proxy not reachable at http://$gw:$port from $VM; run: vm/proxy.sh $provider"
+    || die "API proxy for $provider not reachable at http://$gw:$port from $VM; run vm/proxy.sh with $key_var set"
 
   local git_name git_email
   git_name="$(git -C "$MAIN" config user.name || true)"

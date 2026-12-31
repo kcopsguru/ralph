@@ -1,6 +1,7 @@
-# API-key proxy for the Ralph VM, one provider at a time. Start it with vm/proxy.sh, which sets the env vars below.
+# API-key proxy for the Ralph VMs. Start it with vm/proxy.sh, which sets the env vars below.
 # Listens only on the Multipass bridge IP, plain HTTP; the upstream connection uses HTTPS.
-# RALPH_PROVIDER picks the site: anthropic (:4001) or openrouter (:4002).
+# One site per provider served: RALPH_SERVE_ANTHROPIC=anthropic (:4001), RALPH_SERVE_OPENROUTER=openrouter (:4002);
+# an unset variable imports the empty snippet "none".
 {
 	admin off
 }
@@ -34,4 +35,8 @@
 	}
 }
 
-import {$RALPH_PROVIDER}
+(none) {
+}
+
+import {$RALPH_SERVE_ANTHROPIC:none}
+import {$RALPH_SERVE_OPENROUTER:none}

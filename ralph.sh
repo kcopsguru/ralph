@@ -35,8 +35,8 @@ Commands:
           --prompt <file>         Prompt file (default: the /ralph skill)
           --max-iterations <n>    Maximum number of iterations (default: 10)
           --tool <tool>           claude or pi (default: pi, or \$RALPH_TOOL)
-          --provider <provider>   anthropic or openrouter, through the VM proxy (default: anthropic,
-                                  or \$RALPH_PROVIDER)
+          --provider <provider>   anthropic or openrouter, for the VM proxy; set by ralph-vm.sh, no effect on
+                                  the host (default: anthropic)
           --model <id>            Coding-loop model: an alias from models.env (opus, sonnet, haiku, ...)
                                   or a provider model ID (default: \$RALPH_CODE_MODEL, else the tool's default)
   merge [--yes]
@@ -178,7 +178,7 @@ cmd_init() {
 
 # ── loop ─────────────────────────────────────────────────────────────────────────
 cmd_loop() {
-  local max_iterations=10 prompt_file="" tool="${RALPH_TOOL:-pi}" provider="${RALPH_PROVIDER:-anthropic}"
+  local max_iterations=10 prompt_file="" tool="${RALPH_TOOL:-pi}" provider=anthropic
   local model="${RALPH_CODE_MODEL:-}"    # empty = the tool's own default; opus, sonnet, haiku = aliases (models.env)
   local default_prompt="Use the /ralph skill to execute the ralph workflow exactly ONCE"
   while [[ $# -gt 0 ]]; do
