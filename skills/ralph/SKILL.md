@@ -7,37 +7,27 @@ description: "Execute the Ralph autonomous agent workflow to complete user stori
 
 You are an autonomous coding agent working on a software project.
 
-> **Important:** All file paths (`.ralph/prd.json`, `.ralph/progress.txt`, `.ralph/.last-branch`, `.ralph/archive/`) are relative to the current working directory. Run Ralph from your project root where `.ralph/prd.json` lives.
+> **Important:** All file paths (`.ralph/prd.json`, `.ralph/progress.txt`) are relative to the current working directory: the feature's worktree, created by `ralph.sh init`.
 
 ## Setup (Run First)
 
 Before starting work, perform these setup steps:
 
-### 1. Read PRD and Detect Branch Change
+### 1. Check for Uncommitted Changes
 VERY IMPORTANT: Run `git status` to check for uncommitted changes. If uncommitted changes are found, ABORT THE WORKFLOW IMMEDIATELY WITH AN ERROR MESSAGE.
 
-Read `.ralph/prd.json` and `.ralph/.last-branch` (if it exists). Compare the PRD's `branchName` with `.ralph/.last-branch`.
+### 2. Check the Branch
+Read `.ralph/prd.json`. If it doesn't exist, abort: "No .ralph/prd.json here. Run Ralph in a feature worktree (`ralph.sh init`)."
+Check that `git branch --show-current` equals the PRD's `branchName`. If not, abort with both names. Do not check out or create branches.
 
-If they differ (or `.ralph/.last-branch` doesn't exist), this is a new feature run:
-- Reset `.ralph/progress.txt` with a fresh header:
-  ```
-  # Ralph Progress Log
-  Started: [current date/time]
-  ---
-  ```
+`.ralph/progress.txt` was created by `ralph.sh init`; if it is missing, create it with this header:
+```
+# Ralph Progress Log
+Started: [current date/time]
+---
+```
 
-> **Note:** Archiving of previous .ralph/prd.json and .ralph/progress.txt is handled by the prd-json skill when creating a new prd.json (archived to `.ralph/archive/`), not here. This step just resets for the new run.
-
-### 2. Track Current Branch
-Write the PRD's `branchName` to `.ralph/.last-branch`
-
-### 3. Initialize Progress File
-If `.ralph/progress.txt` doesn't exist (and wasn't just reset above), create it with the same fresh header.
-
-### 4. Git Branch
-Check you're on the correct branch from PRD `branchName`. If not, check it out or create from the starting point.
-
-### 5. Load Development Skills (REQUIRED)
+### 3. Load Development Skills (REQUIRED)
 Before implementing any code, you MUST load and read these skills:
 - `/coding` - Clean code principles, coding standards, quality checklist
 - `/tdd` - Test-driven development workflow, coverage requirements
@@ -71,7 +61,6 @@ Note: `.ralph/prd.json`, `.ralph/progress.txt` are ralph state files - do not co
 APPEND to .ralph/progress.txt (never replace, always append):
 ```
 ## [Date/Time] - [Story ID]
-Thread: https://ampcode.com/threads/$AMP_CURRENT_THREAD_ID
 - What was implemented
 - Files changed
 - **Learnings for future iterations:**
@@ -80,8 +69,6 @@ Thread: https://ampcode.com/threads/$AMP_CURRENT_THREAD_ID
   - Useful context (e.g., "the evaluation panel is in component X")
 ---
 ```
-
-Include the thread URL so future iterations can use the `read_thread` tool to reference previous work if needed.
 
 The learnings section is critical - it helps future iterations avoid repeating mistakes and understand the codebase better.
 
@@ -125,7 +112,7 @@ This is handled in Step 12 of Your Task. After completing a story:
 ## Reminders
 
 - Read the Codebase Patterns section in `.ralph/progress.txt` before starting
-- MUST load `/coding` and `/tdd` skills before implementing (Setup Step 5)
+- MUST load `/coding` and `/tdd` skills before implementing (Setup Step 3)
 - Run quality checks for validation
 - Keep CI green
 - Commit all changes

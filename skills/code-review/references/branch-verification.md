@@ -1,11 +1,12 @@
 # Branch Verification
 
-Verify before reviewing:
+Run the review in the feature's worktree (created by `ralph.sh init`), where `.ralph/prd.json` lives. Verify before
+reviewing:
 
 ```bash
-git branch --show-current        # Must not be main/master
-cat .ralph/.last-branch          # Must match current branch
+git branch --show-current            # Must not be main/master
 jq -r '.branchName' .ralph/prd.json  # Must match current branch
 ```
 
-All three must be consistent. Stop with error if not.
+Stop with an error if `.ralph/prd.json` is missing ("Run the review in the feature worktree") or the two differ.
+Fix stories go into this worktree's `.ralph/prd.json`.

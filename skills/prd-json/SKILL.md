@@ -1,20 +1,29 @@
 ---
 name: prd-json
-description: "Convert PRDs to prd.json format for the Ralph autonomous agent system. Use when you have an existing PRD and need to convert it to Ralph's JSON format. Triggers on: convert this prd, turn this into prd-json format, create prd.json from this, prd-json."
+description: "Fill in the stories of a feature worktree's .ralph/prd.json (created by ralph.sh init) from its PRD, for the Ralph autonomous agent system. Use when you have an existing PRD and need to convert it to Ralph's JSON format. Triggers on: convert this prd, turn this into prd-json format, create prd.json from this, prd-json."
 disable-model-invocation: true
 ---
 
 # Ralph PRD Converter
 
-Converts existing PRDs to the prd.json format that Ralph uses for autonomous execution.
+Converts an existing PRD into the user stories of `.ralph/prd.json`, the file Ralph uses for autonomous execution.
 
 ---
 
 ## The Job
 
-Take a PRD (markdown file or text) and convert it to `.ralph/prd.json` in your project directory. The `.ralph/` directory keeps all Ralph state files organized and out of your project root.
+Run in the feature worktree that `ralph.sh init` created. `init` already wrote `.ralph/prd.json` with `project`,
+`branchName`, `startingPoint` and `reference` (the PRD file), an empty `description` and no stories.
 
-**IMPORTANT**: Must confirm with the user about the starting point for the new feature branch before creating the output.
+1. **Check first, and stop with the message if a check fails:**
+   - `.ralph/prd.json` exists in the current folder. If not: "No .ralph/prd.json here. Create the feature worktree
+     first: `ralph.sh init --branch <name> --plan <file>` in the main clone, then run this skill in the new worktree."
+   - Its `branchName` equals `git branch --show-current`. If not: "prd.json is for `<branchName>`, but this worktree is
+     on `<branch>`."
+2. Read the PRD in `reference` (or the PRD the user gives you).
+3. Edit `.ralph/prd.json`: fill in `description` and `userStories`. Keep `project`, `branchName`, `startingPoint`
+   and `reference` unchanged. If stories already exist (e.g. fix stories added later), keep them and continue their
+   IDs and priorities.
 
 ---
 
@@ -22,11 +31,11 @@ Take a PRD (markdown file or text) and convert it to `.ralph/prd.json` in your p
 
 ```json
 {
-  "project": "[Project Name]",
-  "branchName": "ralph/[feature-name-kebab-case]",
-  "startingPoint": "[Starting point of the feature branch]",
+  "project": "[from init, unchanged]",
+  "branchName": "[from init, unchanged]",
+  "startingPoint": "[from init, unchanged]",
+  "reference": "[from init, unchanged]",
   "description": "[Feature description from PRD title/intro]",
-  "reference": "[Path to the original PRD file]",
   "userStories": [
     {
       "id": "US-001",
@@ -51,7 +60,7 @@ Take a PRD (markdown file or text) and convert it to `.ralph/prd.json` in your p
 
 **Each story must be completable in ONE Ralph iteration (one context window).**
 
-Ralph spawns a fresh Amp instance per iteration with no memory of previous work. If a story is too big, the LLM runs out of context before finishing and produces broken code.
+Ralph starts a fresh agent instance per iteration with no memory of previous work. If a story is too big, the LLM runs out of context before finishing and produces broken code.
 
 ### Right-sized stories:
 - Add a database column and migration
@@ -133,9 +142,8 @@ Frontend stories are NOT complete until verified using e2e scripts. Ralph will u
 2. **IDs**: Sequential (US-001, US-002, etc.)
 3. **Priority**: Based on dependency order, then document order
 4. **All stories**: `passes: false` and empty `notes`
-5. **branchName**: Derive from feature name, kebab-case, prefixed with `ralph/`
-6. **startingPoint**: The starting point for the new feature branch
-7. **Always add**: "All check passes" to every story's acceptance criteria
+5. **project, branchName, startingPoint, reference**: Keep the values `ralph.sh init` wrote
+6. **Always add**: "All check passes" to every story's acceptance criteria
 
 ---
 
@@ -178,7 +186,8 @@ Add ability to mark tasks with different statuses.
 {
   "project": "TaskApp",
   "branchName": "ralph/task-status",
-  "startingPoint": "6b7ab",
+  "startingPoint": "6b7ab3c1e0f24d5a9c8b7e6f5d4c3b2a1f0e9d8c",
+  "reference": "docs/prd-task-status.md",
   "description": "Task Status Feature - Track task progress with status indicators",
   "userStories": [
     {
@@ -243,34 +252,12 @@ Add ability to mark tasks with different statuses.
 
 ---
 
-## Archiving Previous Runs (REQUIRED)
-
-**Before writing a new `.ralph/prd.json`, you MUST archive any existing run:**
-
-1. Run `ls .ralph/` to check if `.ralph/prd.json` exists or the directory is empty.
-2. If `.ralph/prd.json` exists:
-   - Read its `branchName`
-   - If different from the new feature's branch name:
-     - Extract feature name from old branchName (strip `ralph/` prefix)
-     - Create archive folder: `.ralph/archive/YYYY-MM-DD-feature-name/`
-     - Copy `.ralph/prd.json` to archive folder
-     - Copy `.ralph/progress.txt` to archive folder (if it exists)
-     - Copy `.ralph/.last-branch` to archive folder (if it exists)
-     - Delete `.ralph/progress.txt` and `.ralph/.last-branch` from `.ralph/`
-3. Only AFTER archiving, write the new `.ralph/prd.json`
-4. Create the `.ralph/` directory if it doesn't exist
-
-**This is mandatory.** The prompt.md file does NOT handle archiving - it expects the skill to have done this already.
-
----
-
 ## Checklist Before Saving
 
 Before writing `.ralph/prd.json`, verify:
 
-- [ ] **`.ralph/` directory exists** (create if needed)
-- [ ] **Previous run archived** (if `.ralph/prd.json` exists with different branchName, you MUST archive it first - see Archiving section)
-- [ ] Confirm user with the starting point for the feature branch
+- [ ] **`.ralph/prd.json` exists and its `branchName` is the current branch** (else stop, see The Job)
+- [ ] `project`, `branchName`, `startingPoint` and `reference` are unchanged
 - [ ] Each story is completable in one iteration (small enough)
 - [ ] Stories are ordered by dependency (schema to backend to UI)
 - [ ] UI stories have "Write e2e test scripts using /agent-browser skill" as criterion

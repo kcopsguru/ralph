@@ -2,7 +2,12 @@
 
 ![Ralph](ralph.webp)
 
-Ralph is an autonomous AI agent loop that runs [Amp](https://ampcode.com) repeatedly until all PRD items are complete. Each iteration is a fresh Amp instance with clean context. Memory persists via git history, `.ralph/progress.txt`, and `.ralph/prd.json`.
+Ralph is an autonomous AI agent loop that runs a coding agent ([Claude Code](https://claude.com/claude-code) or
+Pi) repeatedly until all PRD items are complete. Each iteration is a fresh agent
+instance with clean context. Memory persists via git history, `.ralph/progress.txt`, and `.ralph/prd.json`.
+
+Each feature lives in its own git worktree, which `ralph.sh` creates and removes. The loop runs on the host
+(`ralph.sh`) or in a Multipass VM (`vm/ralph-vm.sh`, see [vm/README.md](vm/README.md)).
 
 Based on [Geoffrey Huntley's Ralph pattern](https://ghuntley.com/ralph/).
 
@@ -10,53 +15,70 @@ Based on [Geoffrey Huntley's Ralph pattern](https://ghuntley.com/ralph/).
 
 ## Prerequisites
 
-- [Amp CLI](https://ampcode.com) installed and authenticated, OR [Cursor CLI](https://www.cursor.com/cli) (`agent` command)
+- [Claude Code](https://claude.com/claude-code) (`claude`) or Pi (`pi`)
+  installed and authenticated
 - `jq` installed (`brew install jq` on macOS)
 - A git repository for your project
 
 ## Setup
 
-### Option 1: Clone and run from any project
+### Put the scripts on your PATH
 
-Clone the repo once and put it on your `PATH` (or symlink `ralph.sh` into a folder on your `PATH`):
+Clone the repo once and put it and its `vm/` folder on your `PATH` (or symlink `ralph.sh` and `vm/ralph-vm.sh` into a
+folder on your `PATH`):
 
 ```bash
 git clone git@github.com:kcopsguru/ralph.git ~/src/agent/ralph
-echo 'export PATH="$HOME/src/agent/ralph:$PATH"' >> ~/.zshrc
+echo 'export PATH="$HOME/src/agent/ralph:$HOME/src/agent/ralph/vm:$PATH"' >> ~/.zshrc
 ```
 
-Run `ralph.sh` from your project root (or `~/src/agent/ralph/ralph.sh` without the `PATH` entry). It reads
-`models.env` from the ralph repo and `.ralph/` from the current folder. Nothing is copied into your project.
+The scripts read `models.env` from the ralph repo and `.ralph/` from your project. Nothing is copied into your
+project.
 
-The script uses the `/ralph` skill by default - no prompt file needed.
+### Install the skills
 
-### Option 2: Install skills globally
-
-Copy the skills to your Amp config for use across all projects:
+`ralph.sh loop` uses the `/ralph` skill by default. Install the skills by hand into your agent's global skills folder
+or the project's skills folder, e.g. for Claude Code:
 
 ```bash
-cp -r skills/prd ~/.config/amp/skills/
-cp -r skills/prd-json ~/.config/amp/skills/
-cp -r skills/ralph ~/.config/amp/skills/
+mkdir -p ~/.claude/skills && cp -r ~/src/agent/ralph/skills/* ~/.claude/skills/
 ```
 
-### Add Ralph files to .gitignore
+Without them, the agent can't find `/ralph` and the iterations do nothing. `ralph-vm.sh loop` installs the skills in
+the VM itself.
 
-Add `.ralph/` to your `.gitignore` (this covers `prd.json`, `progress.txt`, `.last-branch`, and `archive/`).
+### Ignore `.ralph/` in git
 
-### Configure Amp auto-handoff (recommended)
+`init` stops unless `.ralph/` is ignored. Ignore it in every repo:
 
-Add to `~/.config/amp/settings.json`:
-
-```json
-{
-  "amp.experimental.autoHandoff": { "context": 90 }
-}
+```bash
+echo '.ralph/' >> ~/.config/git/ignore
 ```
 
-This enables automatic handoff when context fills up, allowing Ralph to handle large stories that exceed a single context window.
+### Project settings (optional)
+
+Defaults for the loop options go in the main clone's `.ralph/.env` (settings only, never secrets). Every command reads
+it, from any of the project's worktrees. Start from `.env.sample` in this repo:
+
+```bash
+mkdir -p .ralph && cp ~/src/agent/ralph/.env.sample .ralph/.env
+```
 
 ## Workflow
+
+```
+commit the plan (PRD markdown) in the main clone
+ralph.sh init --branch ralph/demo --plan docs/prd-demo.md     # main clone → creates ../<repo>-ralph-demo
+cd ../<repo>-ralph-demo
+prd-json skill                                                # fills in the stories of .ralph/prd.json
+ralph.sh loop --tool claude                                   # or: ralph-vm.sh loop (in the VM)
+review → /code-review → fix stories? → loop again
+git push -u origin ralph/demo && gh pr create --fill
+PR comments → changes in the worktree: by hand, or new stories + loop → push
+PR merged → ralph.sh merge                                    # archive into the main clone, remove the worktree
+```
+
+A feature you drop: `ralph.sh drop` (removes it with all its work and archives nothing; also undoes `init`).
 
 ### 1. Create a PRD
 
@@ -66,87 +88,84 @@ Use the PRD skill to generate a detailed requirements document:
 Load the prd skill and create a PRD for [your feature description]
 ```
 
-Answer the clarifying questions. The skill saves output to `tasks/prd-[feature-name].md`.
+Answer the clarifying questions. The skill saves output to `tasks/prd-[feature-name].md`. Move it where you keep plans
+(e.g. `docs/`) and commit it: `init` needs the plan in the commit the branch starts from.
 
-### 2. Convert PRD to Ralph format
+### 2. Create the feature worktree
 
-Use the Ralph skill to convert the markdown PRD to JSON:
+In the main clone:
+
+```bash
+ralph.sh init --branch ralph/task-status --plan docs/prd-task-status.md [--from <commit>]
+```
+
+This creates the branch from `--from` (default `HEAD`) and its worktree next to the main clone,
+`<parent>/<repo>-<branch slug>` (e.g. `~/src/project-ralph-task-status`), with `.ralph/prd.json` (no stories yet) and
+`.ralph/progress.txt`.
+
+### 3. Convert the PRD to stories
+
+In the new worktree:
 
 ```
-Load the prd-json skill and convert tasks/prd-[feature-name].md to prd.json
+Load the prd-json skill and convert the PRD
 ```
 
-This creates `.ralph/prd.json` with user stories structured for autonomous execution.
+This fills in `description` and `userStories` of `.ralph/prd.json`.
 
-### 3. Run Ralph
+### 4. Run Ralph
 
 **Option A: Using the `/ralph` skill (single iteration)**
 
-Within an Amp or Cursor chat session:
+Within a Claude Code or Pi session in the worktree:
 
 ```
 Use the /ralph skill to execute the ralph workflow exactly once
 ```
 
-This runs one iteration of the Ralph loop within your current AI chat session. Repeat the prompt to continue implementing stories.
+Repeat the prompt to continue implementing stories.
 
-**Option B: Using ralph.sh (automated loop)**
+**Option B: Using `ralph.sh loop` (automated loop)**
 
 ```bash
-ralph.sh [OPTIONS]
+ralph.sh loop [OPTIONS]
 ```
-
-**CLI Flags:**
 
 | Flag | Description | Default |
 |------|-------------|---------|
 | `--prompt <file>` | Path to prompt file (optional) | Uses `/ralph` skill |
 | `--max-iterations <n>` | Maximum iterations to run | `10` |
-| `--tool <tool>` | CLI tool to use: `amp`, `cursor`, `claude` (Claude Code) or `pi` | `amp`, or `RALPH_TOOL` |
-| `--provider <provider>` | `anthropic` or `openrouter`, for `claude`/`pi` through the VM proxy | `anthropic`, or `RALPH_PROVIDER` |
-| `--model <id>` | Coding-loop model for `claude`/`pi`: an alias from `models.env` (`opus`, `sonnet`, `haiku`) or a provider model ID | `RALPH_CODE_MODEL`, else the tool's default |
-| `-h`, `--help` | Show help message | - |
+| `--tool <tool>` | `claude` (Claude Code) or `pi` | `pi`, or `RALPH_TOOL` |
+| `--provider <provider>` | `anthropic` or `openrouter`, for the VM proxy | `anthropic`, or `RALPH_PROVIDER` |
+| `--model <id>` | Coding-loop model: an alias from `models.env` (`opus`, `sonnet`, `haiku`) or a provider model ID | `RALPH_CODE_MODEL`, else the tool's default |
 
 **Examples:**
 
 ```bash
-# Run with defaults (amp tool, default prompt, 10 iterations)
-ralph.sh
-
-# Use Cursor CLI instead of amp
-ralph.sh --tool cursor
-
-# Use Claude Code (headless), or Pi with a model
-ralph.sh --tool claude
-ralph.sh --tool pi --model sonnet
-
-# Run with custom iteration limit
-ralph.sh --max-iterations 5
-
-# Use a custom prompt file (optional, overrides /ralph skill)
-ralph.sh --prompt custom-prompt.md
-
-# Combine flags (order doesn't matter)
-ralph.sh --tool cursor --prompt /path/to/prompt.md --max-iterations 20
+ralph.sh loop --tool claude                       # Claude Code (headless)
+ralph.sh loop --tool pi --model sonnet            # Pi with Sonnet
+ralph.sh loop --tool claude --max-iterations 5
+ralph.sh loop --tool claude --prompt custom-prompt.md
 ```
 
-Per-project defaults for these flags can go in `.ralph/.env` (settings only, never secrets); start from
-`.env.sample` in this repo.
+`loop` stops before starting the agent when this is the main clone, `.ralph/prd.json` is missing or for another
+branch, the plan is missing, there are uncommitted changes, or a loop already runs in this worktree. With no story
+left (`"passes": false`), it says so and exits.
 
-Ralph will:
-1. Create a feature branch (from PRD `branchName`)
-2. Ensure `.ralph/` is gitignored
-3. Pick the highest priority story where `passes: false`
-4. Implement that single story
-5. Run quality checks (typecheck, tests)
-6. Commit if checks pass
-7. Update `.ralph/prd.json` to mark story as `passes: true` (not committed - gitignored)
-8. Append learnings to `.ralph/progress.txt` (not committed - gitignored)
-9. Repeat until all stories pass or max iterations reached
+Ralph will, each iteration:
+1. Pick the highest priority story where `passes: false`
+2. Implement that single story
+3. Run quality checks (typecheck, tests)
+4. Commit if checks pass
+5. Update `.ralph/prd.json` to mark the story as `passes: true` (not committed - ignored)
+6. Append learnings to `.ralph/progress.txt` (not committed - ignored)
+7. Repeat until all stories pass or max iterations reached
 
-### 4. Review Code (Optional)
+All output is also appended to `.ralph/ralph.log`.
 
-After Ralph completes all stories, use the code review skill to validate the implementation:
+### 5. Review Code
+
+After Ralph completes all stories, use the code review skill in the worktree:
 
 ```
 Load the code-review skill and review the code
@@ -154,31 +173,74 @@ Load the code-review skill and review the code
 
 This skill:
 1. Runs automated checks (typecheck, lint, build, test)
-2. Reviews code changes against PRD requirements
+2. Reviews the changes since `startingPoint` against PRD requirements
 3. Identifies requirements deviations and code quality issues
 4. Adds fix stories to `.ralph/prd.json` for any issues found
 
-If issues are found, run Ralph again to fix them, then review again. Repeat until no issues remain.
+If issues are found, run `ralph.sh loop` again, then review again. Repeat until no issues remain.
+
+### 6. Pull request and merge
+
+```bash
+git push -u origin ralph/task-status && gh pr create --fill
+```
+
+For PR comments, change the worktree by hand, or add stories to `.ralph/prd.json` and run `loop` again, then push.
+
+After the PR is merged, in the worktree:
+
+```bash
+ralph.sh merge [--yes]
+```
+
+`merge` copies `prd.json`, `progress.txt` and `ralph.log` to the main clone's
+`.ralph/archive/<date>-<branch slug>/`, then removes the worktree and the branch. It asks first (`--yes` skips the
+question) and stops on uncommitted changes, a running loop, or commits that are not pushed.
+
+To throw a feature away instead (e.g. right after `init`), run in its worktree:
+
+```bash
+ralph.sh drop [--yes]
+```
+
+`drop` removes the worktree and the branch, also with commits that are not pushed and uncommitted changes (it lists
+them first). Nothing is archived. A branch already pushed stays on the remote.
+
+## Commands
+
+| Command | Run in | Does |
+|---------|--------|------|
+| `ralph.sh init --branch <name> --plan <file> [--from <commit>]` | main clone | Creates the branch, its worktree and `.ralph/` |
+| `ralph.sh loop [options]` | feature worktree | Runs the agent loop on the host |
+| `ralph.sh merge [--yes]` | feature worktree | Archives `.ralph/`, removes the worktree and the branch |
+| `ralph.sh drop [--yes]` | feature worktree | Removes the worktree and the branch with all their work; no archive |
+| `ralph-vm.sh init`, `loop [--vm <name>]`, `merge`, `drop` | as above | The same, with the loop in a VM |
+| `ralph-vm.sh status`, `attach`, `sync`, `stop` | feature worktree | The feature's VM loop (see [vm/README.md](vm/README.md)) |
+
+No arguments, `-h` or `--help` prints the help.
 
 ## Key Files
 
 | File | Purpose |
 |------|---------|
-| `ralph.sh` | The bash loop that spawns fresh Amp instances |
+| `ralph.sh` | Commands `init`, `loop`, `merge`, `drop`; the loop spawns a fresh agent per iteration |
+| `vm/ralph-vm.sh` | The same commands with the loop in a Multipass VM, plus `status`, `attach`, `sync`, `stop` |
 | `models.env` | Model aliases for `--model` (`opus`, `sonnet`, `haiku` → each provider's model ID) |
 | `.env.sample` | Template for a project's `.ralph/.env` settings |
 | `vm/` | Running Ralph in a Multipass VM (see `vm/README.md`) |
-| `prompt.md` | Legacy prompt file (optional, script uses `/ralph` skill by default) |
-| `.ralph/prd.json` | User stories with `passes` status (the task list) |
-| `.ralph/progress.txt` | Append-only learnings for future iterations |
-| `.ralph/.last-branch` | Tracks current feature branch |
-| `.ralph/archive/` | Archives of completed feature runs |
 | `prd.json.example` | Example PRD format for reference |
 | `skills/prd/` | Skill for generating PRDs |
-| `skills/prd-json/` | Skill for converting PRDs to JSON |
+| `skills/prd-json/` | Skill for filling in the stories of `.ralph/prd.json` |
 | `skills/ralph/` | Skill to execute the Ralph workflow within AI chat |
 | `skills/code-review/` | Skill for reviewing code against PRD requirements |
 | `flowchart/` | Interactive visualization of how Ralph works |
+
+`.ralph/` in your project (ignored by git):
+
+| Where | Files |
+|-------|-------|
+| Feature worktree | `prd.json` (user stories with `passes` status), `progress.txt` (append-only learnings), `ralph.log` (loop output); with VM runs also `vm` (the feature's VM) and `.vm-sum` |
+| Main clone | `.env` (settings), `archive/` (one folder per merged feature) |
 
 ## Flowchart
 
@@ -198,7 +260,7 @@ npm run dev
 
 ### Each Iteration = Fresh Context
 
-Each iteration spawns a **new Amp instance** with clean context. The only memory between iterations is:
+Each iteration spawns a **new agent instance** with clean context. The only memory between iterations is:
 - Git history (commits from previous iterations)
 - `.ralph/progress.txt` (learnings and context)
 - `.ralph/prd.json` (which stories are done)
@@ -220,7 +282,7 @@ Too big (split these):
 
 ### AGENTS.md Updates Are Critical
 
-After each iteration, Ralph updates the relevant `AGENTS.md` files with learnings. This is key because Amp automatically reads these files, so future iterations (and future human developers) benefit from discovered patterns, gotchas, and conventions.
+After each iteration, Ralph updates the relevant `AGENTS.md` files with learnings. This is key because coding agents read these files, so future iterations (and future human developers) benefit from discovered patterns, gotchas, and conventions.
 
 Examples of what to add to AGENTS.md:
 - Patterns discovered ("this codebase uses X for Y")
@@ -261,16 +323,11 @@ git log --oneline -10
 
 By default, `ralph.sh` uses the `/ralph` skill. To customize Ralph's behavior:
 
-**Option 1: Copy and modify the skill** (recommended for project-specific changes)
+Copy and modify the skill:
 ```bash
 cp ~/src/agent/ralph/skills/ralph/SKILL.md custom-prompt.md
 # Edit custom-prompt.md with your changes
-ralph.sh --prompt custom-prompt.md
-```
-
-**Option 2: Use the legacy prompt.md**
-```bash
-ralph.sh --prompt ~/src/agent/ralph/prompt.md
+ralph.sh loop --prompt custom-prompt.md
 ```
 
 Customization ideas:
@@ -280,9 +337,9 @@ Customization ideas:
 
 ## Archiving
 
-Ralph automatically archives previous runs when you start a new feature (different `branchName`). Archives are saved to `.ralph/archive/YYYY-MM-DD-feature-name/`.
+`ralph.sh merge` archives each feature's `prd.json`, `progress.txt` and `ralph.log` into the main clone's
+`.ralph/archive/YYYY-MM-DD-<branch slug>/`.
 
 ## References
 
 - [Geoffrey Huntley's Ralph article](https://ghuntley.com/ralph/)
-- [Amp documentation](https://ampcode.com/manual)

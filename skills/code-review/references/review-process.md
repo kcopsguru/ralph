@@ -4,11 +4,10 @@ Manual review of code changes against PRD requirements.
 
 ## Get Changes
 
-First, read `.ralph/prd.json` to get the `startingPoint` field. This is the commit/branch the feature branch was created from. Use this instead of hardcoding `main`.
+First, read `.ralph/prd.json` to get the `startingPoint` field: the commit `ralph.sh init` created the feature branch from. Diff against it, not `main`, so a feature started from another branch shows only its own commits.
 
 ```bash
-# Get starting point from prd.json (default to 'main' if not set)
-START=$(jq -r '.startingPoint // "main"' .ralph/prd.json)
+START=$(jq -r '.startingPoint' .ralph/prd.json)
 
 git diff --name-only $START...HEAD  # Changed files
 git diff $START...HEAD              # Full diff

@@ -15,6 +15,7 @@ proxy on the Mac adds the real key to each request, and the VM only holds the du
 | `vm/proxy.sh`              | Run the API-key proxy (Caddy) for one provider                                   |
 | `vm/Caddyfile`             | Proxy config used by `vm/proxy.sh`                                               |
 | `vm/doctor.sh`             | Check a VM (read-only); optionally test the agents through the proxy             |
+| `vm/ralph-vm.sh`           | Ralph's `init`, `loop`, `merge`, `drop` with the loop in a VM; `status`, `attach`, `sync`, `stop` |
 | `.env.sample`              | Template for a project's `.ralph/.env`                                           |
 | `models.env`               | Model aliases (`opus`, `sonnet`, `haiku`, …) for each provider                   |
 
@@ -112,7 +113,7 @@ vm/sync-config.sh --vm ralph
 Copy the template into the project and keep the lines you need. Settings only, never secrets.
 
 ```bash
-cp ~/src/agent/ralph/.env.sample <project>/.ralph/.env
+cp ~/src/agent/ralph/.env.sample <project>/.ralph/.env      # the main clone; applies to all its worktrees
 ```
 
 | Setting                        | Values                                                      |
@@ -137,7 +138,7 @@ RALPH_CODE_MODEL=sonnet
 Override it for one run with `--model`:
 
 ```bash
-./ralph.sh --tool pi --provider openrouter --model opus
+ralph-vm.sh loop --tool pi --provider openrouter --model opus
 ```
 
 Aliases are defined in `models.env` in the ralph repo, one line per provider and alias:
@@ -156,7 +157,56 @@ RALPH_MODEL_OPENROUTER_KIMI=moonshotai/kimi-k2      # adds --model kimi
 
 ## Running Ralph in the VM
 
-_To do: `ralph-vm.sh` (start, attach, status, sync, stop; `--vm <name>`)._
+`vm/ralph-vm.sh` has the same `init`, `loop`, `merge` and `drop` commands as `ralph.sh`, with the loop in a VM, plus
+`status`, `attach`, `sync` and `stop`. Put `vm/` on your `PATH` (see the main README).
+
+```bash
+ralph-vm.sh init --branch ralph/demo --plan docs/prd-demo.md     # main clone → creates ../<repo>-ralph-demo
+cd ../<repo>-ralph-demo                                          # prd-json skill fills in the stories
+ralph-vm.sh loop --vm ralph --tool claude --model sonnet         # the proxy must run for --provider
+ralph-vm.sh status                                               # loop running?, stories, end of ralph.log
+ralph-vm.sh attach                                               # watch it; detach with Ctrl-b d
+ralph-vm.sh sync                                                 # commits and .ralph/ back into the worktree
+ralph-vm.sh stop                                                 # stop the loop
+ralph-vm.sh merge                                                # after the PR is merged
+ralph-vm.sh drop                                                 # or: throw the feature away (no archive)
+```
+
+Run every command but `init` in the feature's worktree on the host.
+
+`loop` hands the worktree over to the VM and starts `ralph.sh loop` there in tmux:
+
+1. The same checks as `ralph.sh loop` (worktree, `prd.json`, plan, no uncommitted changes, stories left).
+2. The VM: `--vm`, else the feature's VM in `.ralph/vm`, else `ralph`. A feature always runs in the same VM
+   (`--vm` with another VM stops). The VM must run, the proxy for `--provider` must be reachable, the main clone must
+   have `user.name` / `user.email`, and the VM must have no results you haven't pulled (`.ralph/` changed in the VM
+   since the last hand-over or `sync`).
+3. Pushes the branch to `incoming/<branch>` in the relay repo `~/work/<repo>.git` (git remote `ralph-vm-<vm>` in
+   the main clone), then creates the VM's worktree `~/work/<repo>-<slug>` or fast-forwards it.
+4. Copies `.ralph/` (without `.env`), the ralph repo and the skills for `--tool` into the VM; runs
+   `vm/sync-config.sh`.
+5. Starts tmux session `ralph-<repo>-<slug>` with the main clone's `.ralph/.env` entries, your git identity and
+   `RALPH_PROXY`, in `RALPH_SHELL` if set. The loop writes `.ralph/ralph.log` in the VM.
+
+| Name                       | Value                                                     |
+| -------------------------- | --------------------------------------------------------- |
+| Relay repo (VM)            | `~/work/<repo>.git`                                       |
+| Agent worktree (VM)        | `~/work/<repo>-<slug>`                                    |
+| tmux session (VM)          | `ralph-<repo>-<slug>`                                     |
+| Git remote (main clone)    | `ralph-vm-<vm>` → `<vm>:/home/ubuntu/work/<repo>.git`     |
+| Feature's VM               | `.ralph/vm` in the worktree, written by the first `loop`  |
+
+`sync` fetches the VM's commits and fast-forwards the worktree, and copies the VM's `.ralph/` into it. Run it when the
+loop has finished; while it runs, `sync` works but says to sync again later. If you committed in the worktree after
+the hand-over, `sync` stops: hand your commits over with `loop`.
+
+`merge` stops while the VM loop runs (`stop` it first) or when the feature's VM is stopped (`multipass start`).
+Otherwise it syncs first, then removes the VM's worktree and branches with the feature, and the git remote when no
+other worktree in the VM uses it. If the VM no longer exists, it skips the VM steps. `drop` does the same without
+`sync` and without archiving.
+
+Several features can run at once, each in its own tmux session, in one VM or in several. Mind the VM's CPU and
+memory; with devenv services, run one worktree at a time.
 
 ## Managing VMs
 
