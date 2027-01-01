@@ -1,0 +1,193 @@
+# ralph vm create, delete, sync-config and doctor against fake multipass, ssh and rsync
+
+# ── Names and Multipass access ──────────────────────────────────────────────────
+! exec ralph vm create --name 2bad
+stderr '^Error: invalid name: 2bad \(letters, digits and -, starting with a letter\)$'
+! exec ralph vm create --name primary
+stderr '^Error: the name ''primary'' is reserved by Multipass$'
+
+env FAKE_MULTIPASS_DENIED=1
+! exec ralph vm create --name ralph
+stderr '^Error: multipass denied access: run ''sudo multipass set local.passphrase'' as an admin, then ''multipass authenticate''$'
+env FAKE_MULTIPASS_DENIED=
+
+! exec ralph vm create --name ralph --key ~/.ssh/nokey
+stderr '^Error: key not found: ~/.ssh/nokey \(needs ~/.ssh/nokey.pub too\)$'
+
+# ── create ──────────────────────────────────────────────────────────────────────
+exec ralph vm create --name ralph
+stdout '^==> Created key ~/.ssh/multipass_[0-9a-f]{4}$'
+stdout '^==> Launching ralph \(26.04, 4 CPUs, 16G, 80G\); cloud-init takes 10–20 min$'
+stdout '^Launched: ralph$'
+stdout '^==> Added ''Host ralph'' to ~/.ssh/config$'
+stdout '^==> Syncing vm/home/ to ralph$'
+stdout '^Synced to ralph:$'
+stdout '^  ~/.pi/agent/models.json$'
+stdout '^Created VM ''ralph''.$'
+stdout '^  Verify:    ralph vm doctor --name ralph \[--provider anthropic\|openrouter\]$'
+! stderr .
+grep 'multipass launch 26.04 --name ralph --cpus 4 --memory 16G --disk 80G --timeout 1800 --cloud-init ' fake/log
+grep '^  - ssh-ed25519 \S+ multipass-ralph$' fake/vms.cloud-init
+! grep __SSH_PUBKEY__ fake/vms.cloud-init
+grep '^Host ralph$' home/.ssh/config
+grep '^  IdentityFile .*/home/.ssh/multipass_[0-9a-f]{4}$' home/.ssh/config
+grep 'select\(startswith\("127.0.0."\)\)' home/.ssh/config
+grep '"baseUrl": "http://127.0.0.1:4002/api/v1"' vmhome/.pi/agent/models.json
+exists vmhome/.claude/settings.json
+
+! exec ralph vm create --name ralph
+stderr '^Error: VM ''ralph'' already exists$'
+
+# The existing entry's key is reused; another key is refused
+exec ssh-keygen -q -t ed25519 -f home/.ssh/other -N ''
+exec sh -c '{ grep -v "^ralph " fake/vms || true; } > fake/vms.new && mv fake/vms.new fake/vms'
+! exec ralph vm create --name ralph --key ~/.ssh/other
+stderr '^Error: ''Host ralph'' in ~/.ssh/config uses ~/.ssh/multipass_[0-9a-f]{4}; pass that key or remove the entry$'
+exec ralph vm create --name ralph
+! stdout 'Created key'
+! stdout 'Added ''Host ralph'''
+grep -count=1 '^Host ralph$' home/.ssh/config
+
+# A failed launch that leaves no VM
+env FAKE_LAUNCH_FAIL=1
+! exec ralph vm create --name demo --cpus 2 --memory 8G --key ~/.ssh/other
+stderr '^Error: launch failed: '
+env FAKE_LAUNCH_FAIL=
+
+# ── sync-config ─────────────────────────────────────────────────────────────────
+exec ralph vm sync-config --name ralph
+cmp stdout want/synced
+
+! exec ralph vm sync-config --name off
+stderr '^Error: cannot reach off over SSH \(multipass start off; ssh off\)$'
+
+env RALPH_HOME=$WORK/badhome
+! exec ralph vm sync-config --name ralph
+stderr '^Error: secrets or provider settings in vm/home: .pi/agent/models.json \(only the dummy apiKey "via-proxy" is allowed\)$'
+env RALPH_HOME=$WORK/badjson
+! exec ralph vm sync-config --name ralph
+stderr '^Error: invalid JSON: vm/home/settings.json$'
+env RALPH_HOME=$RALPH_HOME_REPO
+
+# ── doctor ──────────────────────────────────────────────────────────────────────
+fake-vm-tools
+mkdir vmhome/work vmhome/.config/git
+cp ralph-ignore vmhome/.config/git/ignore
+exec ralph vm doctor --name ralph
+stdout '^Host$'
+stdout '^  ok    multipass: ralph running     Running$'
+stdout '^  ok    ssh ralph                    connected as '
+stdout '^  ok    bridge IP 127.0.0.1          present on the Mac$'
+stdout '^  ok    cloud-init done              status: done$'
+stdout '^  ok    ~/.pi/agent/models.json      same as vm/home$'
+stdout '^  ok    agent-browser smoke test     page title: Example Domain$'
+stdout '^  --    proxy :4001                  not running \(ralph vm proxy anthropic\)$'
+stdout '^All checks passed.$'
+! stdout FAIL
+
+# A tool missing and a config file changed: exit code = failed checks
+cp broken vmbin/tmux
+chmod 755 vmbin/tmux
+cp changed.json vmhome/.pi/agent/settings.json
+exec sh -c 'ralph vm doctor --name ralph; echo "exit $?"'
+stdout '^  FAIL  tmux$'
+stdout '^          tmux: no server$'
+stdout '^  FAIL  ~/.pi/agent/settings.json$'
+stdout '^          differs from vm/home$'
+stdout '^  Copy them: ralph vm sync-config --name ralph$'
+stdout '^2 check\(s\) failed.$'
+stdout '^exit 2$'
+exec ralph vm sync-config --name ralph
+cp fake-tmux vmbin/tmux
+
+# Agents through the proxy
+env FAKE_PROXY_UP=4002
+exec ralph vm doctor --name ralph --provider openrouter
+stdout '^  ok    proxy :4002                  reachable from the VM$'
+stdout '^Agents via openrouter \(anthropic/claude-sonnet-5.5\)$'
+stdout '^  ok    claude                       replied: OK$'
+stdout '^  ok    pi                           replied: OK$'
+grep 'ANTHROPIC_BASE_URL=http://127.0.0.1:4002/api ANTHROPIC_AUTH_TOKEN=via-proxy ANTHROPIC_API_KEY= ANTHROPIC_DEFAULT_OPUS_MODEL=' fake/log
+! exec ralph vm doctor --name ralph --provider anthropic --model opus
+stdout '^Agents via anthropic \(claude-opus-5-5\)$'
+stdout '^  FAIL  claude, pi$'
+stdout '^          skipped: proxy :4001 not running \(ralph vm proxy anthropic\)$'
+! exec ralph vm doctor --name ralph --model opus
+stderr '^Error: --model needs --provider$'
+! exec ralph vm doctor --name ralph --provider openai
+stderr '^Error: unknown provider: openai \(anthropic or openrouter\)$'
+
+# A stopped VM: only the host checks
+exec sh -c 'sed "s/^ralph Running/ralph Stopped/" fake/vms > fake/vms.new && mv fake/vms.new fake/vms'
+exec sh -c 'ralph vm doctor --name ralph; echo "exit $?"'
+stdout '^  FAIL  multipass: ralph running$'
+stdout '^          Stopped \(multipass start ralph\)$'
+stdout '^  FAIL  bridge IP \?$'
+stdout '^Fix the host checks first.$'
+stdout '^exit 3$'
+! stdout 'VM setup'
+
+# ── proxy messages ──────────────────────────────────────────────────────────────
+! exec ralph vm proxy
+stderr '^Error: no key set: read -rs RALPH_ANTHROPIC_KEY && export RALPH_ANTHROPIC_KEY \(or RALPH_OPENROUTER_KEY\)$'
+env RALPH_OPENROUTER_KEY=sk-or-test
+! exec ralph vm proxy anthropic
+stderr '^Error: RALPH_ANTHROPIC_KEY is not set \(read -rs RALPH_ANTHROPIC_KEY && export RALPH_ANTHROPIC_KEY\)$'
+! exec ralph vm proxy
+stderr '^Error: no running VM; start one first$'
+! stderr sk-or-test
+env RALPH_OPENROUTER_KEY=
+
+# ── delete ──────────────────────────────────────────────────────────────────────
+stdin no
+! exec ralph vm delete --name ralph
+stdout '^Remove:$'
+stdout '^  VM ''ralph'' \(Stopped\) and its snapshots$'
+stdout '^  ''Host ralph'' in ~/.ssh/config$'
+stdout '^Keep:$'
+stdout '^  SSH key ~/.ssh/multipass_[0-9a-f]{4}$'
+stdout 'Continue\? \[y/N\] $'
+stderr '^Error: cancelled$'
+grep '^ralph ' fake/vms
+
+cp home/.ssh/config config-before
+exec ralph vm delete --name ralph --yes
+stdout '^==> Deleted VM ''ralph''$'
+stdout '^==> Removed ''Host ralph'' from ~/.ssh/config \(backup: ~/.ssh/config.bak\)$'
+stdout '^Removed ''ralph''.$'
+! grep '^ralph ' fake/vms
+! grep 'Host ralph' home/.ssh/config
+cmp home/.ssh/config.bak config-before
+grep 'multipass delete --purge ralph' fake/log
+
+! exec ralph vm delete --name ralph
+stderr '^Error: nothing to remove: no VM ''ralph'' and no ''Host ralph'' in ~/.ssh/config$'
+
+-- no --
+n
+-- broken --
+#!/bin/bash
+echo "tmux: no server" >&2
+exit 1
+-- fake-tmux --
+#!/bin/bash
+echo "tmux 3.5a"
+-- changed.json --
+{"quietStartup": false}
+-- ralph-ignore --
+.ralph/
+-- want/synced --
+Synced to ralph:
+  ~/.claude/settings.json
+  ~/.pi/agent/models.json
+  ~/.pi/agent/settings.json
+-- badhome/models.env --
+-- badhome/skills/ralph/SKILL.md --
+-- badhome/vm/home/.claude/settings.json --
+{}
+-- badhome/vm/home/.pi/agent/models.json --
+{"providers": {"openrouter": {"apiKey": "sk-or-v1-real"}}}
+-- badjson/models.env --
+-- badjson/skills/ralph/SKILL.md --
+-- badjson/vm/home/settings.json --
+{"a":

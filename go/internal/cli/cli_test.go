@@ -16,6 +16,8 @@ import (
 func execute(t *testing.T, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	t.Setenv("RALPH_HOME", "../..")
+	t.Setenv("RALPH_ANTHROPIC_KEY", "")
+	t.Setenv("RALPH_OPENROUTER_KEY", "")
 	var out, errOut bytes.Buffer
 	err = Execute(context.Background(), "1.2.3", args, strings.NewReader(""), &out, &errOut)
 	return out.String(), errOut.String(), err
@@ -90,7 +92,12 @@ func TestExecute(t *testing.T) {
 			stderr:   "Error: not implemented yet\n",
 			exitCode: 1,
 		},
-		{name: "proxy provider", args: []string{"vm", "proxy", "openrouter"}, stderr: "Error: not implemented yet\n", exitCode: 1},
+		{
+			name:     "proxy without its key",
+			args:     []string{"vm", "proxy", "openrouter"},
+			stderr:   "Error: RALPH_OPENROUTER_KEY is not set (read -rs RALPH_OPENROUTER_KEY && export RALPH_OPENROUTER_KEY)\n",
+			exitCode: 1,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

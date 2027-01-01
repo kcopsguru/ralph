@@ -1,9 +1,9 @@
 #cloud-config
 # Ralph VM baseline: Claude Code, Pi, headless browser, Nix + devenv, Docker + k3d. No project code, no secrets.
-# Agent config files (vm/home/) are not part of it: vm/sync-config.sh copies them.
+# Agent config files (vm/home/) are not part of it: ralph vm sync-config copies them.
 #
-# Launch with vm/create-vm.sh, or by hand (replace the key placeholder, allow time for the installs):
-#   sed "s|__SSH_PUBKEY__|$(cat ~/.ssh/multipass.pub)|" vm/ralph-cloud-init.yaml > "$TMPDIR/ralph-cloud-init.yaml"
+# Launch with ralph vm create, or by hand (replace the key placeholder, allow time for the installs):
+#   sed "s|__SSH_PUBKEY__|$(cat ~/.ssh/multipass.pub)|" vm/cloud-init.yaml > "$TMPDIR/ralph-cloud-init.yaml"
 #   multipass launch 26.04 --name ralph --cpus 4 --memory 16G --disk 80G --timeout 1800 \
 #     --cloud-init "$TMPDIR/ralph-cloud-init.yaml"
 # Progress and errors:
@@ -78,7 +78,7 @@ write_files:
     content: |
       #!/bin/bash
       set -euo pipefail
-      git config --global init.defaultBranch main        # no identity: ralph-vm.sh passes yours per run
+      git config --global init.defaultBranch main        # no identity: ralph task loop passes yours per run
       mkdir -p ~/work ~/.config/git
       grep -qxF '.ralph/' ~/.config/git/ignore 2>/dev/null || echo '.ralph/' >> ~/.config/git/ignore
       agent-browser install --with-deps                   # Chrome for Testing + system libraries (uses sudo)

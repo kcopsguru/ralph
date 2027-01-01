@@ -55,6 +55,21 @@ func Output(ctx context.Context, opts Options, name string, args ...string) (str
 	return strings.TrimSuffix(stdout.String(), "\n"), nil
 }
 
+// CombinedOutput runs a command and returns its output and error output, interleaved, without the final newline.
+// The error is an *Error without Stderr.
+func CombinedOutput(ctx context.Context, opts Options, name string, args ...string) (string, error) {
+	var out bytes.Buffer
+	cmd := command(ctx, opts, name, args)
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err := cmd.Run()
+	text := strings.TrimSuffix(out.String(), "\n")
+	if err != nil {
+		return text, &Error{Args: cmd.Args, Err: err}
+	}
+	return text, nil
+}
+
 // Run runs a command and streams its output to stdout and stderr.
 func Run(ctx context.Context, opts Options, stdout, stderr io.Writer, name string, args ...string) error {
 	cmd := command(ctx, opts, name, args)

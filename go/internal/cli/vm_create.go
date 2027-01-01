@@ -1,14 +1,14 @@
 package cli
 
-import "github.com/spf13/cobra"
+import (
+	"github.com/spf13/cobra"
 
-type vmCreateFlags struct {
-	name, image, key, memory, disk string
-	cpus                           int
-}
+	"github.com/kcopsguru/ralph/internal/home"
+	"github.com/kcopsguru/ralph/internal/vm/create"
+)
 
 func newVMCreateCmd() *cobra.Command {
-	var flags vmCreateFlags
+	var opts create.Options
 	cmd := &cobra.Command{
 		Use:   "create --name <vm> [--image <image>] [--key <path>] [--cpus <n>] [--memory <size>] [--disk <size>]",
 		Short: "Create a Ralph VM",
@@ -17,15 +17,21 @@ vm/home/ into it (ralph vm sync-config).`,
 		Example: `  ralph vm create --name ralph
   ralph vm create --name demo --cpus 2 --memory 8G --key ~/.ssh/multipass`,
 		Args: cobra.NoArgs,
-		RunE: run(notImplemented),
+		RunE: run(func(cmd *cobra.Command, _ []string) error {
+			h, err := home.Find()
+			if err != nil {
+				return err
+			}
+			return create.Run(cmd.Context(), h, opts, cmd.OutOrStdout())
+		}),
 	}
 	f := cmd.Flags()
-	f.StringVar(&flags.name, "name", "", "VM `name` and SSH alias (required)")
-	f.StringVar(&flags.image, "image", "26.04", "Ubuntu `image`")
-	f.StringVar(&flags.key, "key", "", "SSH private key; its .pub is installed in the VM (default: the key of an existing\n'Host <vm>' entry, else a new ~/.ssh/multipass_<random>)")
-	f.IntVar(&flags.cpus, "cpus", 4, "CPUs")
-	f.StringVar(&flags.memory, "memory", "16G", "memory `size`")
-	f.StringVar(&flags.disk, "disk", "80G", "disk `size` (can only grow later)")
+	f.StringVar(&opts.Name, "name", "", "VM `name` and SSH alias (required)")
+	f.StringVar(&opts.Image, "image", "26.04", "Ubuntu `image`")
+	f.StringVar(&opts.Key, "key", "", "SSH private key; its .pub is installed in the VM (default: the key of an existing\n'Host <vm>' entry, else a new ~/.ssh/multipass_<random>)")
+	f.IntVar(&opts.CPUs, "cpus", 4, "CPUs")
+	f.StringVar(&opts.Memory, "memory", "16G", "memory `size`")
+	f.StringVar(&opts.Disk, "disk", "80G", "disk `size` (can only grow later)")
 	require(cmd, "name")
 	return cmd
 }

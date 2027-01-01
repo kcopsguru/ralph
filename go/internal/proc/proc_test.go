@@ -90,6 +90,18 @@ func TestRun(t *testing.T) {
 	}
 }
 
+func TestCombinedOutput(t *testing.T) {
+	out, err := CombinedOutput(context.Background(), Options{}, "sh", "-c", "echo a; echo b >&2; echo c")
+	if err != nil || out != "a\nb\nc" {
+		t.Fatalf("got %q, %v", out, err)
+	}
+	out, err = CombinedOutput(context.Background(), Options{}, "sh", "-c", "echo partial; exit 4")
+	var exit *exec.ExitError
+	if out != "partial" || !errors.As(err, &exit) || exit.ExitCode() != 4 {
+		t.Fatalf("got %q, %v", out, err)
+	}
+}
+
 func TestShQuote(t *testing.T) {
 	tests := []struct{ in, want string }{
 		{"", "''"},

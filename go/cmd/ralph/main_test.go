@@ -12,9 +12,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	testscript.Main(m, map[string]func(){
-		"ralph": func() { os.Exit(run()) },
-	})
+	testscript.Main(m, fakeCommands())
 }
 
 func TestScripts(t *testing.T) {
@@ -27,10 +25,12 @@ func TestScripts(t *testing.T) {
 		RequireExplicitExec: true,
 		Setup: func(env *testscript.Env) error {
 			env.Setenv("RALPH_HOME", ralphHome)
-			return nil
+			env.Setenv("RALPH_HOME_REPO", ralphHome)
+			return setupFakes(env)
 		},
 		Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
 			"install-ralph": installRalph,
+			"fake-vm-tools": fakeVMTools,
 		},
 	})
 }

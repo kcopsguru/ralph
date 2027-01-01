@@ -53,7 +53,7 @@ stderr '^Error: required flag'
 ! stdout .
 cmp stderr not-implemented
 
-! exec ralph vm proxy openrouter
+! exec ralph task status
 cmp stderr not-implemented
 
 # RALPH_HOME default: the folder above the binary's folder
